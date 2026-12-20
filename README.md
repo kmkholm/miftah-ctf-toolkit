@@ -9,7 +9,7 @@ Department of Cyber Security and Cloud Computing, Faculty of IT, Ajloun National
 
 ## Download
 
-Go to **[Releases](../../releases/latest)** and download **`MIFTAH.exe`** (Windows 10/11, 64-bit).
+Download **[`windows/MIFTAH.exe`](windows/MIFTAH.exe)** (press the download button on that page), or get it from **[Releases](../../releases/latest)**. Windows 10/11, 64-bit.
 Double-click it. Nothing to install, no Python, no internet. No data leaves the computer.
 
 > Windows SmartScreen may warn about an unsigned program: choose **More info → Run anyway**.
@@ -67,7 +67,7 @@ Tests: `python3 -m pytest tests -q`
 **مفتاح** عدّة مساعدة لمسابقات CTF من نوع Jeopardy، صُمّمت لطلاب الأمن السيبراني. برنامج واحد يعمل **بدون تثبيت وبدون إنترنت**، وواجهته بالعربية والإنجليزية مع زر للتبديل.
 
 ### التحميل والتشغيل
-1. افتح صفحة **[Releases](../../releases/latest)** ونزّل الملف **`MIFTAH.exe`**.
+1. نزّل الملف **[`windows/MIFTAH.exe`](windows/MIFTAH.exe)** (زر التحميل في صفحته)، أو من صفحة **[Releases](../../releases/latest)**.
 2. اضغط عليه مرتين. لا يحتاج Python ولا أي تثبيت.
 3. إذا ظهر تحذير Windows SmartScreen اختر **More info ← Run anyway**.
 
