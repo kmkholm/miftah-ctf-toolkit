@@ -520,3 +520,34 @@ def lsb_scan(rgba: np.ndarray, has_alpha: bool):
                                           ch=ch, bits=bits, order=order, pack=pack))
     found.sort(key=lambda f: -f["score"])
     return found
+
+
+# ------------------------------------------------------------------ extra image tools
+def palette_info(rgba: np.ndarray):
+    """Return (unique_colour_count, [(rgba_tuple, count)] top 12)."""
+    flat = rgba.reshape(-1, rgba.shape[-1])
+    view = np.ascontiguousarray(flat).view(np.dtype((np.void, flat.dtype.itemsize * flat.shape[1])))
+    uniq, counts = np.unique(view, return_counts=True)
+    order = np.argsort(-counts)[:12]
+    cols = uniq.view(flat.dtype).reshape(-1, flat.shape[1])
+    top = [(tuple(int(x) for x in cols[i]), int(counts[i])) for i in order]
+    return len(uniq), top
+
+
+def combine_images(a: np.ndarray, b: np.ndarray, op: str) -> np.ndarray:
+    """XOR / difference / AND / OR / add two RGBA images (clipped to the smaller size)."""
+    h = min(a.shape[0], b.shape[0])
+    w = min(a.shape[1], b.shape[1])
+    x, y = a[:h, :w, :3].astype(np.int16), b[:h, :w, :3].astype(np.int16)
+    if op == "xor":
+        out = np.bitwise_xor(x.astype(np.uint8), y.astype(np.uint8)).astype(np.int16)
+    elif op == "diff":
+        out = np.abs(x - y)
+    elif op == "and":
+        out = np.bitwise_and(x.astype(np.uint8), y.astype(np.uint8)).astype(np.int16)
+    elif op == "or":
+        out = np.bitwise_or(x.astype(np.uint8), y.astype(np.uint8)).astype(np.int16)
+    else:  # add
+        out = np.clip(x + y, 0, 255)
+    rgba = np.dstack([out.astype(np.uint8), np.full((h, w), 255, np.uint8)])
+    return rgba

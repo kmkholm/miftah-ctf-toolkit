@@ -264,12 +264,41 @@ def esc(s):
     return html.escape(str(s), quote=False)
 
 
+# A custom flag format set by the user (e.g. ANU{...}); matches are highlighted in gold
+# and recorded. FOUND collects every flag seen, newest last, for the writeup notebook.
+USER_FLAG = {"re": None, "src": ""}
+FOUND = []
+
+
+def set_user_flag(pattern):
+    USER_FLAG["re"] = pattern
+
+
+def _record(flag):
+    src = USER_FLAG.get("src", "")
+    if not any(f[0] == flag for f in FOUND):
+        FOUND.append((flag, src))
+
+
 def mark_flags(s):
-    out, last = [], 0
+    spans = []
     for m in FLAG_RE.finditer(s):
-        out.append(esc(s[last:m.start()]))
-        out.append(f"<span style='background:#c6f0d3;color:#0b5d2a;font-weight:bold'>{esc(m.group())}</span>")
-        last = m.end()
+        spans.append((m.start(), m.end(), "#c6f0d3", "#0b5d2a"))
+        _record(m.group())
+    uf = USER_FLAG["re"]
+    if uf is not None:
+        for m in uf.finditer(s):
+            if not any(a <= m.start() < b for a, b, _, _ in spans):
+                spans.append((m.start(), m.end(), "#ffe08a", "#7a4a00"))
+                _record(m.group())
+    spans.sort()
+    out, last = [], 0
+    for a, b, bg, fg in spans:
+        if a < last:
+            continue
+        out.append(esc(s[last:a]))
+        out.append(f"<span style='background:{bg};color:{fg};font-weight:bold'>{esc(s[a:b])}</span>")
+        last = b
     out.append(esc(s[last:]))
     return "".join(out)
 

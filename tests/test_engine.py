@@ -80,3 +80,52 @@ def test_image_and_file():
     broken = (S / "challenge3_broken.dat").read_bytes()
     assert F.detect_type(broken)[1] == "?" and F.guess_broken_header(broken) == "PNG"
     assert any(e[2] == "zip" for e in F.embedded(b))
+
+
+def test_hash_identify():
+    import hashlib
+    md5 = hashlib.md5(b"x").hexdigest()
+    assert C.identify_hash(md5)[0][0] == "MD5"
+    assert C.identify_hash("$2b$12$" + "a" * 53)[0][0] == "bcrypt"
+    assert C.identify_hash("$6$salt$" + "a" * 86)[0][0].startswith("SHA512-crypt")
+    assert C.identify_hash("not a hash at all") == []
+
+
+def test_substitution_solver():
+    # The solver is deterministic per ciphertext; this normal-English case solves cleanly.
+    from miftah import analysis as AN
+    import string, random
+    pt = ("congratulations you have solved the puzzle the answer you were looking for was right here "
+          "all along waiting for a careful mind to notice the hidden structure and the secret flag")
+    alpha = list(string.ascii_lowercase)
+    key = alpha[:]
+    random.Random(0).shuffle(key)
+    m = dict(zip(alpha, key))
+    ct = "".join(m.get(c, c) for c in pt)
+    plain, _, _ = AN.solve_substitution(ct)
+    acc = sum(a == b for a, b in zip(plain.lower(), pt)) / len(pt)
+    assert acc > 0.85
+
+
+def test_audio_dtmf_and_morse():
+    from miftah import audio as AU
+    s, rate, _ = AU.read_wav((S / "audio_dtmf.wav").read_bytes())
+    assert AU.detect_dtmf(s, rate) == "0791234567"
+    s2, r2, _ = AU.read_wav((S / "audio_morse.wav").read_bytes())
+    _, text = AU.morse_from_audio(s2, r2)
+    assert text == "FLAG"
+
+
+def test_pcap_analyze():
+    from miftah import pcap as P
+    r = P.analyze((S / "capture.pcap").read_bytes())
+    assert r["dns"] == ["flag.example.com"]
+    assert r["flags"][0][0] == "flag{http_basic_leaked}"
+    kinds = " ".join(k for k, _, _ in r["creds"])
+    assert "Basic" in kinds and "PASS" in kinds
+
+
+def test_flag_format():
+    rx = C.compile_flag_format("ANU{...}")
+    assert rx.search("here ANU{secret_123} there")
+    assert C.compile_flag_format("") is None

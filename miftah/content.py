@@ -11,6 +11,10 @@ TOOL_CARDS = [
      ("أرقام n و e و c: يجرّب هجمات RSA المعروفة تلقائياً.", "Numbers n, e, c: tries the known RSA attacks automatically.")),
     ("🔁", "convert", ("محوّلات و JWT", "Converters & JWT"),
      ("تحويل الأرقام والنصوص، فك JWT، timestamp، هاش.", "Number/text conversion, JWT, timestamps, hashes.")),
+    ("🎵", "audio", ("محلّل الصوت", "Audio analyzer"),
+     ("ملف WAV: الطيف الترددي، نغمات الهاتف DTMF، ومورس مسموع.", "WAV file: spectrogram, DTMF phone tones and audible Morse.")),
+    ("🌐", "pcap", ("تحليل الشبكة", "Network / pcap"),
+     ("ملف pcap: HTTP و DNS وكلمات السر المُرسَلة بوضوح.", "pcap file: HTTP, DNS and cleartext passwords.")),
     ("🧭", "guide", ("دليل الحل", "Solving guide"),
      ("لا تعرف من أين تبدأ؟ اختر نوع التحدي واتبع الخطوات بالترتيب.", "Not sure where to start? Pick the challenge type and follow the steps.")),
 ]
@@ -49,10 +53,11 @@ GUIDE = [
         ("k", "رمز QR:", "QR code:", "zbarimg image.png"),
     ]),
     ("🔊", ("ملف صوتي", "An audio file"), [
-        ("w", "افتحه في Audacity ← Spectrogram (أو Sonic Visualiser): الكتابة تظهر كصورة.", "Open it in Audacity → Spectrogram (or Sonic Visualiser): text shows up as a picture.", ""),
-        ("w", "أصوات طويلة وقصيرة = Morse. اكتبها في كاشف التشفير.", "Long and short beeps = Morse. Type it into the cipher detector.", ""),
-        ("t", "افحص الملف في محلّل الملفات (strings، ملفات مدفونة).", "Check it in the file analyzer (strings, buried files).", "file"),
-        ("k", "ملف WAV قد يخفي بيانات بـ steghide:", "A WAV file may hide data with steghide:", "steghide extract -sf audio.wav"),
+        ("t", "محلّل الصوت: انظر الطيف الترددي؛ الكتابة أو الرسمة تظهر فيه مباشرة.", "Audio analyzer: look at the spectrogram; writing or a drawing shows up directly.", "audio"),
+        ("t", "أصوات طويلة وقصيرة = مورس: زر «فك مورس من الصوت».", "Long and short beeps = Morse: press “Decode Morse from audio”.", "audio"),
+        ("t", "نغمات هاتف = أرقام: زر «فك نغمات DTMF».", "Phone tones = digits: press “Decode DTMF”.", "audio"),
+        ("t", "افحص الملف أيضاً في محلّل الملفات (strings، ملفات مدفونة).", "Also check it in the file analyzer (strings, buried files).", "file"),
+        ("k", "ملف MP3/OGG: حوّله إلى WAV أولاً:", "MP3/OGG file: convert it to WAV first:", "ffmpeg -i audio.mp3 audio.wav"),
     ]),
     ("📦", ("ملف مجهول أو لا يفتح", "Unknown file / will not open"), [
         ("t", "محلّل الملفات: النوع الحقيقي يظهر حتى لو الامتداد خطأ.", "File analyzer: the real type shows even with a wrong extension.", "file"),
@@ -66,10 +71,10 @@ GUIDE = [
         ("k", "لملف RAR:", "For RAR:", "rar2john file.rar > h.txt && john h.txt --wordlist=/usr/share/wordlists/rockyou.txt"),
     ]),
     ("🌐", ("ملف pcap (حركة شبكة)", "A pcap (network capture)"), [
-        ("t", "ابحث عن العلم مباشرة في محلّل الملفات (أحياناً يكفي).", "Search the flag directly in the file analyzer (sometimes enough).", "file"),
-        ("w", "Wireshark ← Statistics ← Protocol Hierarchy لترى البروتوكولات.", "Wireshark → Statistics → Protocol Hierarchy to see the protocols.", ""),
+        ("t", "افتحه في تحليل الشبكة: العلم، كلمات السر، HTTP و DNS في ثوانٍ.", "Open it in Network / pcap: flag, passwords, HTTP and DNS in seconds.", "pcap"),
+        ("w", "للتحليل العميق: Wireshark ← Statistics ← Protocol Hierarchy.", "For deep analysis: Wireshark → Statistics → Protocol Hierarchy.", ""),
         ("w", "كليك يمين على حزمة ← Follow ← TCP Stream.", "Right-click a packet → Follow → TCP Stream.", ""),
-        ("w", "File ← Export Objects ← HTTP لاستخراج الملفات.", "File → Export Objects → HTTP to extract files.", ""),
+        ("w", "File ← Export Objects ← HTTP لاستخراج الملفات المنقولة.", "File → Export Objects → HTTP to extract transferred files.", ""),
         ("k", "كل روابط HTTP:", "All HTTP URLs:", "tshark -r cap.pcap -Y http.request -T fields -e http.host -e http.request.uri"),
     ]),
     ("🧠", ("تفريغ ذاكرة (memory dump)", "A memory dump"), [

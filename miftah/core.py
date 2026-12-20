@@ -14,6 +14,27 @@ from html import unescape as html_unescape
 FLAG_RE = re.compile(r"[A-Za-z0-9_\-]{2,25}\{[^{}\s]{2,120}\}")
 FLAG_B = re.compile(rb"[A-Za-z0-9_\-]{2,25}\{[^{}\s]{2,120}\}")
 
+
+def compile_flag_format(example: str):
+    """Build a regex from the user's flag example, e.g. 'ANU{...}' or a bare prefix 'ANU'.
+
+    Returns a compiled regex, or None if the example is empty/too vague.
+    """
+    s = (example or "").strip()
+    if len(s) < 2:
+        return None
+    if "{" in s:  # prefix{...} style
+        prefix = s.split("{", 1)[0]
+        if not prefix:
+            return None
+        return re.compile(re.escape(prefix) + r"\{[^{}\s]{1,120}\}")
+    if re.fullmatch(r"[A-Za-z0-9_\-]{2,30}", s):  # a bare token/prefix
+        return re.compile(re.escape(s) + r"[A-Za-z0-9_\-]*")
+    try:  # otherwise treat it as a raw regex
+        return re.compile(s)
+    except re.error:
+        return None
+
 ENG_FREQ = dict(zip("abcdefghijklmnopqrstuvwxyz",
                     [8.2, 1.5, 2.8, 4.3, 12.7, 2.2, 2.0, 6.1, 7.0, 0.15, 0.77, 4.0, 2.4, 6.7, 7.5, 1.9,
                      0.095, 6.0, 6.3, 9.1, 2.8, 0.98, 2.4, 0.15, 2.0, 0.074]))
@@ -488,9 +509,65 @@ HASHES = [
 ]
 
 
+# structured hashes carry a telltale prefix/shape -> high confidence
+HASHES_PREFIX = [
+    (r"\$2[abxy]?\$\d{2}\$[./A-Za-z0-9]{53}", "bcrypt", "hashcat -m 3200 (slow)"),
+    (r"\$1\$[^$]{1,8}\$[./A-Za-z0-9]{22}", "MD5-crypt (Linux $1$)", "hashcat -m 500"),
+    (r"\$apr1\$[^$]{1,8}\$[./A-Za-z0-9]{22}", "Apache apr1 MD5", "hashcat -m 1600"),
+    (r"\$5\$(rounds=\d+\$)?[^$]{1,16}\$[./A-Za-z0-9]{43}", "SHA256-crypt (Linux $5$)", "hashcat -m 7400"),
+    (r"\$6\$(rounds=\d+\$)?[^$]{1,16}\$[./A-Za-z0-9]{86}", "SHA512-crypt (/etc/shadow $6$)", "hashcat -m 1800"),
+    (r"\$y\$[^$]+\$[^$]+\$[./A-Za-z0-9]+", "yescrypt (modern /etc/shadow)", "john --format=crypt"),
+    (r"\$7\$[^$]+", "scrypt", "hashcat -m 8900"),
+    (r"\$argon2(id|i|d)\$.+\$[A-Za-z0-9+/]{8,}", "Argon2", "john / hashcat -m 34000"),
+    (r"\$[PH]\$[./A-Za-z0-9]{31}", "phpass (WordPress / phpBB)", "hashcat -m 400"),
+    (r"pbkdf2_sha256\$\d+\$[^$]+\$[A-Za-z0-9+/=]+", "Django PBKDF2-SHA256", "hashcat -m 10000"),
+    (r"sha1\$[^$]+\$[a-f0-9]{40}", "Django SHA-1", "hashcat -m 124"),
+    (r"\*[A-F0-9]{40}", "MySQL 4.1+ (SHA1(SHA1))", "hashcat -m 300"),
+    (r"0x0100[A-F0-9]{48}", "MSSQL 2012/2014", "hashcat -m 1731"),
+    (r"\{SSHA\}[A-Za-z0-9+/=]{20,}", "LDAP SSHA (salted SHA-1)", "hashcat -m 111"),
+    (r"\{SHA\}[A-Za-z0-9+/=]{28}", "LDAP SHA-1 (base64)", "hashcat -m 101"),
+    (r"[^:\s]+:[^:\s]+:[a-f0-9]{32}:[a-f0-9]{32}:::", "NetNTLM / SAM dump", "hashcat -m 1000 (NT part)"),
+    (r"[^:\s]*::[^:\s]*:[a-f0-9]{16}:[a-f0-9]{32}:[a-f0-9]+", "NetNTLMv2", "hashcat -m 5600"),
+    (r"\$krb5tgs\$.*", "Kerberos 5 TGS-REP", "hashcat -m 13100"),
+    (r"\$krb5asrep\$.*", "Kerberos 5 AS-REP", "hashcat -m 18200"),
+    (r"\$(zip2|pkzip2?)\$.*", "ZIP password (zip2john)", "hashcat -m 13600 / 17200"),
+    (r"\$office\$.*", "MS Office document", "hashcat -m 9400-9700"),
+    (r"\$RAR3\$.*|\$rar5\$.*", "RAR archive", "hashcat -m 12500 / 13000"),
+]
+# bare hex/base64: length is only a hint, so give the likeliest names ordered
+HASH_HEX = {
+    8: [("CRC32 / Adler-32", "-m 11500")],
+    13: [("DES crypt (classic Unix)", "john --format=descrypt")],
+    16: [("MySQL323", "-m 200"), ("LM half / DES", "-m 3000")],
+    32: [("MD5", "-m 0"), ("NTLM", "-m 1000"), ("MD4", "-m 900")],
+    40: [("SHA-1", "-m 100"), ("RIPEMD-160", "-m 6000")],
+    56: [("SHA-224", "-m 1300"), ("SHA3-224", "-m 17300")],
+    64: [("SHA-256", "-m 1400"), ("SHA3-256 / Keccak", "-m 17400 / 17800"), ("BLAKE2s", "-m 600")],
+    96: [("SHA-384", "-m 10800"), ("SHA3-384", "-m 17500")],
+    128: [("SHA-512", "-m 1700"), ("SHA3-512 / Whirlpool", "-m 17600 / 6100"), ("BLAKE2b", "-m 600")],
+}
+HASH_B64 = {28: "SHA-1 (base64)", 44: "SHA-256 (base64)", 88: "SHA-512 (base64)", 24: "MD5 (base64)"}
+
+
 def identify_hash(s: str):
+    """Return [(name, confidence%, hashcat/john hint)], most likely first. [] if not hash-like."""
     t = s.strip()
-    return [(n, h) for p, n, h in HASHES if re.fullmatch(p, t, re.I)]
+    out = []
+    for pat, name, how in HASHES_PREFIX:
+        if re.fullmatch(pat, t, re.I):
+            out.append((name, 97, how))
+    if out:
+        return out
+    hexlen = len(t) if re.fullmatch(r"[a-f0-9]+", t, re.I) else 0
+    if hexlen in HASH_HEX:
+        n = len(HASH_HEX[hexlen])
+        for i, (name, mode) in enumerate(HASH_HEX[hexlen]):
+            conf = 70 if n == 1 else (62 if i == 0 else 40 - i * 6)
+            out.append((name, conf, f"hashcat {mode}"))
+        return out
+    if re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", t) and len(t) in HASH_B64 and (t.endswith("=") or len(t) in (28, 44, 88)):
+        out.append((HASH_B64[len(t)], 45, "decode base64 first, then crack the raw digest"))
+    return out
 
 
 def identify(s: str):
@@ -526,8 +603,8 @@ def identify(s: str):
                 add("Encrypted flag shape", f'"{pre}{{...}}" looks like an encrypted flag → Caesar, Atbash, Vigenère', 80)
         else:
             add("FLAG?", "flag-like format", 70)
-    for n, h in identify_hash(t):
-        add("Hash: " + n, h, 80)
+    for n, conf, h in identify_hash(t):
+        add("Hash: " + n, h, min(90, conf + 5))
     if re.fullmatch(r"ey[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", t):
         add("JWT", "three dot-separated parts starting with eyJ → Converters tab", 95)
     if re.fullmatch(r"[01\s]+", t) and len(ns) >= 8:

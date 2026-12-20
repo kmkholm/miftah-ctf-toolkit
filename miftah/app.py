@@ -15,18 +15,25 @@ from PyQt5.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, Q
                              QToolBox, QVBoxLayout, QWidget)
 
 from . import (AFFILIATION, AFFILIATION_AR, APP_NAME, APP_NAME_AR, AUTHOR, AUTHOR_AR, EMAIL, ORCID, __version__)
+from . import analysis as AN
+from . import audio as AU
 from . import core as C
 from . import forensics as F
+from . import pcap as PC
 from .content import CATS, CMDS, GUIDE, OP_HINTS, TEAM_RULES, TOOL_CARDS
-from .ui_common import (AMBER, MONO, MUTE, NAVY, PAYLOAD, QSS, BarChart, Browser, DropArea, busy, button, card,
+from .ui_common import (AMBER, MONO, MUTE, NAVY, OK, PAYLOAD, QSS, BarChart, Browser, DropArea, busy, button, card,
                         code_block, esc, keep, kv_table, label, lang, mark_flags, mono_edit, note, resource,
                         result_box, row, set_lang, t, when_box)
+from .ui_common import FOUND as FLAG_LOG
+from .ui_common import USER_FLAG, set_user_flag
 
 TABS = [("home", "★", ("ابدأ هنا", "Start here")), ("decode", "1", ("كاشف التشفير", "Cipher detector")),
         ("image", "2", ("محلّل الصور", "Image analyzer")), ("file", "3", ("محلّل الملفات", "File analyzer")),
         ("rsa", "4", ("RSA والرياضيات", "RSA & math")), ("convert", "5", ("محوّلات و JWT", "Converters & JWT")),
-        ("guide", "?", ("دليل الحل", "Solving guide")), ("cmds", "$", ("أوامر Kali", "Kali commands")),
-        ("about", "i", ("عن الأداة", "About"))]
+        ("audio", "6", ("محلّل الصوت", "Audio analyzer")), ("pcap", "7", ("تحليل الشبكة", "Network / pcap")),
+        ("notes", "✎", ("دفتر الحلول", "Writeup notebook")), ("guide", "?", ("دليل الحل", "Solving guide")),
+        ("cmds", "$", ("أوامر Kali", "Kali commands")), ("about", "i", ("عن الأداة", "About"))]
+TAB_NUM = {k: n for k, n, _ in TABS}
 
 
 def save_bytes(parent, name, data):
@@ -81,6 +88,18 @@ class HomePage(Page):
         self.out = Browser(self.link, 0)
         self.out.hide()
         v.addWidget(self.out)
+        ff = QHBoxLayout()
+        ff.addWidget(QLabel(t("صيغة علم مسابقتك (اختياري):", "Your competition's flag format (optional):")))
+        self.fmt = QLineEdit(USER_FLAG.get("raw", ""))
+        self.fmt.setPlaceholderText("ANU{...}")
+        self.fmt.setLayoutDirection(Qt.LeftToRight)
+        self.fmt.setFixedWidth(200)
+        ff.addWidget(self.fmt)
+        ff.addWidget(button(t("فعّل", "Set"), "lite", self.set_fmt))
+        ff.addWidget(label(t("يُبرز هذه الصيغة بالذهبي في كل الأدوات ويجمعها في دفتر الحلول.",
+                             "Highlights this format in gold across all tools and collects it in the notebook."), "hint"))
+        ff.addStretch(1)
+        v.addLayout(ff)
         self.v.addWidget(f)
 
         self.v.addWidget(label(t("أي أداة أستخدم ومتى؟", "Which tool, and when?"), "h3", wrap=False), 0, Qt.AlignLeading)
@@ -90,7 +109,7 @@ class HomePage(Page):
             tf = QFrame()
             tf.setObjectName("tool")
             tv = QVBoxLayout(tf)
-            a = QLabel(str(i + 1) if i < 5 else "?")
+            a = QLabel(TAB_NUM.get(tab, "?"))
             a.setFixedSize(34, 34)
             a.setAlignment(Qt.AlignCenter)
             a.setStyleSheet(f"background:{AMBER};color:{NAVY};border-radius:17px;font-size:16px;font-weight:600")
@@ -132,6 +151,15 @@ class HomePage(Page):
         else:
             p["rsa"].fill_from_text(s)
 
+    def set_fmt(self):
+        raw = self.fmt.text().strip()
+        rx = C.compile_flag_format(raw)
+        set_user_flag(rx)
+        USER_FLAG["raw"] = raw
+        from PyQt5.QtCore import QSettings
+        QSettings("MIFTAH", "MIFTAH").setValue("flag_format", raw)
+        self.win.toast(t("فُعّلت صيغة العلم ✓", "Flag format set ✓") if rx else t("صيغة غير صالحة", "Invalid format"))
+
 
 # =================================================================== DECODER
 OPS = [
@@ -159,7 +187,7 @@ OPS = [
     ("XOR with key (text or 0x-hex)", lambda s, k, b: C.xor_bytes(b, _key_bytes(k)).decode("latin-1")),
     ("XOR brute force (1 byte)", lambda s, k, b: "\n".join(f"key 0x{kk:02x}  {C.safe_text(o.encode('latin-1'))}" for kk, o in C.xor_brute(b))),
     ("XOR key from known start (key = flag{)", lambda s, k, b: _known_xor(b, k)),
-    ("Text → hash identify", lambda s, k, b: "\n".join(f"{n}   {h}" for n, h in C.identify_hash(s)) or "not a known hash format"),
+    ("Text → hash identify", lambda s, k, b: "\n".join(f"{conf:>3}%  {n:<32} {h}" for n, conf, h in C.identify_hash(s)) or "not a known hash format"),
 ]
 
 
@@ -188,7 +216,8 @@ class DecodePage(Page):
         v.addLayout(row(button(t("⚡ فك تلقائي (جرّب كل شيء)", "⚡ Auto-decode (try everything)"), "go", self.auto),
                         button(t("ما نوع هذا النص؟", "What is this text?"), None, self.ident),
                         button(t("تحليل التكرار", "Frequency analysis"), "lite", self.freq),
-                        button(t("حل Vigenère تلقائياً", "Auto-solve Vigenère"), "lite", self.vig)))
+                        button(t("حل Vigenère تلقائياً", "Auto-solve Vigenère"), "lite", self.vig),
+                        button(t("حل شفرة الإبدال", "Solve substitution"), "lite", self.subst)))
         v.addWidget(label(t("الترتيب المقترح: «فك تلقائي» أولاً. إن لم يظهر العلم اضغط «ما نوع هذا النص؟» ثم اتبع اقتراحه.",
                             "Suggested order: Auto-decode first. If no flag appears, press “What is this text?” and follow its suggestion."), "hint"))
         self.chart = BarChart(130)
@@ -294,6 +323,24 @@ class DecodePage(Page):
         h += "".join(result_box(f"key = {k}  ({len(k)})", p) for k, p in c)
         self.show_html(h)
 
+    def subst(self):
+        s = self.inp.toPlainText()
+        if len(re.sub(r"[^a-zA-Z]", "", s)) < 24:
+            self.show_html(f"<p>{t('يحتاج نصاً إنجليزياً أطول (24 حرفاً على الأقل)، ويعمل أفضل مع المسافات.', 'Needs a longer English text (24+ letters); works best when spaces are kept.')}</p>")
+            return
+        self._subst_try = getattr(self, "_subst_try", 0) + 1
+        with busy():
+            res = AN.solve_substitution(s, seed=self._subst_try * 7919)
+        if not res:
+            self.show_html(f"<p>{t('تعذّر الحل.', 'Could not solve.')}</p>")
+            return
+        plain, key, sc = res
+        mapping = " ".join(f"{chr(65 + i)}->{key[i].upper()}" for i in range(26))
+        h = f"<p style='color:{MUTE}'>{t('محاولة حل تلقائية لشفرة الإبدال الأحادي (هيل كلايمبنج على نموذج إنجليزي، بدون إنترنت). تعمل أفضل مع نص إنجليزي عادي طويل. إن بقيت بعض الحروف خطأ: اضغط الزر مرة أخرى (محاولة جديدة)، أو صحّح الخريطة يدوياً من «Vigenère/الإبدال» أدناه، أو استخدم quipqiup.com.', 'Automatic monoalphabetic substitution attempt (hill climbing on an offline English model). Works best on longer, normal English. If a few letters stay wrong: press again for a new attempt, fix the mapping by hand, or use quipqiup.com.')}</p>"
+        h += result_box(t("النص الأصلي (أفضل محاولة)", "Recovered plaintext (best attempt)"), plain)
+        h += f"<p style='color:{MUTE};font-family:{MONO};font-size:12px'>{t('الخريطة', 'key')} (cipher→plain): {esc(mapping)}</p>"
+        self.show_html(h)
+
     def op_hint(self):
         hnt = OP_HINTS.get(OPS[self.op.currentIndex()][0])
         self.hint.setText(t(*hnt) if hnt else "")
@@ -396,9 +443,96 @@ class ImagePage(Page):
         self.lsb_out = mono_edit("", 200, True)
         v3.addWidget(self.lsb_out)
         wv.addWidget(f3)
+
+        f4, v4 = card(t("الخطوة 4 · ألوان، إطارات GIF، ومقارنة صورتين", "Step 4 · Colours, GIF frames and image compare"))
+        v4.addWidget(label(t("أحياناً يُخبّأ العلم في لون نادر، أو في إطار واحد من GIF، أو يظهر عند دمج صورتين بـ XOR.",
+                             "A flag can hide in a rare colour, in one GIF frame, or appear when two images are XORed together."), "hint"))
+        v4.addLayout(row(button(t("🎨 لوحة الألوان", "🎨 Colour palette"), "lite", self.show_palette),
+                         button(t("🎞 فصل إطارات GIF", "🎞 Split GIF frames"), "lite", self.gif_frames),
+                         button(t("⊕ قارن/ادمج مع صورة أخرى", "⊕ Compare / combine with another image"), "lite", self.compare)))
+        self.img_extra = Browser(self.link, 0)
+        self.img_extra.hide()
+        v4.addWidget(self.img_extra)
+        wv.addWidget(f4)
         self.work.hide()
         self.v.addWidget(self.work)
         self.end()
+
+    def show_palette(self):
+        if self.rgba is None:
+            return
+        with busy():
+            n, top = F.palette_info(self.rgba)
+        h = f"<p>{t('عدد الألوان المختلفة', 'Distinct colours')}: <b>{n}</b>"
+        if n <= 2:
+            h += " — " + t("صورة ثنائية اللون: جرّب طبقات البتات في الخطوة 2.", "two-colour image: try the bit planes in Step 2.")
+        h += "</p><p>"
+        for (r, g, b, a), cnt in top:
+            h += f"<span style='background:rgb({r},{g},{b});color:{'#fff' if r+g+b<380 else '#000'};padding:2px 6px'>#{r:02x}{g:02x}{b:02x} ({cnt})</span> "
+        self.img_extra.setHtml(h + "</p>")
+        self.img_extra.show()
+        self.img_extra.fit(220)
+
+    def gif_frames(self):
+        from PyQt5.QtGui import QImageReader
+        from PyQt5.QtCore import QBuffer, QByteArray
+        data = self.bytes
+        if data[:3] != b"GIF":
+            self.img_extra.setHtml(f"<p>{t('هذه ليست صورة GIF.', 'This is not a GIF image.')}</p>")
+            self.img_extra.show()
+            self.img_extra.fit(80)
+            return
+        buf = QBuffer(QByteArray(data))
+        buf.open(QBuffer.ReadOnly)
+        reader = QImageReader(buf)
+        count = reader.imageCount()
+        folder = QFileDialog.getExistingDirectory(self, t("اختر مجلداً لحفظ الإطارات", "Choose a folder for the frames"))
+        if not folder:
+            return
+        saved = 0
+        for i in range(max(1, count)):
+            frame = reader.read()
+            if frame.isNull():
+                break
+            frame.save(os.path.join(folder, f"frame_{i:03d}.png"))
+            saved += 1
+        self.img_extra.setHtml(f"<p>{t('حُفظ', 'Saved')} {saved} {t('إطاراً في', 'frames to')} {esc(folder)}</p>")
+        self.img_extra.show()
+        self.img_extra.fit(80)
+        self.win.toast(t("حُفظت الإطارات ✓", "Frames saved ✓"))
+
+    def compare(self):
+        if self.rgba is None:
+            return
+        p, _ = QFileDialog.getOpenFileName(self, t("اختر الصورة الثانية", "Choose the second image"))
+        if not p:
+            return
+        img = QImage(p)
+        if img.isNull():
+            self.win.toast(t("تعذّرت قراءة الصورة", "Could not read the image"))
+            return
+        img = img.convertToFormat(QImage.Format_RGBA8888)
+        w, h = img.width(), img.height()
+        ptr = img.constBits()
+        ptr.setsize(img.byteCount())
+        other = np.frombuffer(ptr, np.uint8).reshape(h, img.bytesPerLine())[:, :w * 4].reshape(h, w, 4).copy()
+        links = " · ".join(f"<a href='cmp:{op}'>{lbl}</a>" for op, lbl in
+                           [("xor", "XOR"), ("diff", t("الفرق", "difference")), ("and", "AND"), ("or", "OR"), ("add", t("جمع", "add"))])
+        self._other = other
+        self.img_extra.setHtml(f"<p>{t('الصورة الثانية', 'Second image')}: {w}×{h}. {t('اختر العملية ثم احفظ الناتج:', 'Pick an operation to preview and save:')} {links}</p>")
+        self.img_extra.show()
+        self.img_extra.fit(120)
+
+    def do_compare(self, op):
+        if self.rgba is None or getattr(self, "_other", None) is None:
+            return
+        out = F.combine_images(self.rgba, self._other, op)
+        h, w = out.shape[:2]
+        arr = np.ascontiguousarray(out)
+        p, _ = QFileDialog.getSaveFileName(self, t("حفظ", "Save"), f"combine_{op}.png", "PNG (*.png)")
+        if p:
+            QImage(arr.data, w, h, w * 4, QImage.Format_RGBA8888).copy().save(p)
+            self.win.toast(t("حُفظ الناتج ✓", "Result saved ✓"))
 
     def load_path(self, p):
         with open(p, "rb") as f:
@@ -1214,21 +1348,290 @@ class AboutPage(Page):
             "مفتاح عدّة مساعدة لمسابقات CTF من نوع Jeopardy، صُمّمت لطلاب الأمن السيبراني. برنامج واحد يعمل بدون تثبيت وبدون إنترنت، ولا يرسل أي بيانات إلى خارج الجهاز.",
             "MIFTAH is a helper toolkit for Jeopardy-style CTF competitions, built for cyber-security students. One program, no installation, no internet, and it sends no data off the computer.")))
         v.addWidget(label(t(
-            "الأدوات: كاشف التشفير والترميز مع فك متعدد الطبقات، حل Vigenère، تحليل XOR، محلّل الصور (طبقات البتات، LSB، EXIF، بنية PNG/JPEG وإصلاح أبعاد PNG)، محلّل الملفات (التوقيعات، الملفات المدفونة، ZIP، strings، hex، الإنتروبيا، إصلاح الـ header)، حل RSA (Fermat، Pollard rho، Wiener، الأس الصغير، Håstad)، المحوّلات، JWT والهاش.",
-            "Tools: cipher and encoding detector with multi-layer decoding, Vigenère solver, XOR analysis, image analyzer (bit planes, LSB, EXIF, PNG/JPEG structure and PNG size repair), file analyzer (signatures, buried files, ZIP, strings, hex, entropy, header repair), RSA solver (Fermat, Pollard rho, Wiener, small exponent, Håstad), converters, JWT and hashes.")))
+            "الأدوات: كاشف التشفير والترميز مع فك متعدد الطبقات، حل Vigenère وشفرة الإبدال وتحليل XOR، محلّل الصور (طبقات البتات، LSB، EXIF، بنية PNG/JPEG، إصلاح أبعاد PNG، لوحة الألوان، إطارات GIF، ومقارنة صورتين)، محلّل الملفات (التوقيعات، الملفات المدفونة، ZIP، strings، hex، الإنتروبيا، إصلاح الـ header)، حل RSA (Fermat، Pollard rho، Wiener، الأس الصغير، Håstad)، محلّل الصوت (الطيف الترددي، DTMF، مورس)، تحليل الشبكة pcap (HTTP، DNS، كلمات السر، الأعلام)، المحوّلات، JWT، تحديد نوع الهاش، ودفتر الحلول.",
+            "Tools: cipher and encoding detector with multi-layer decoding, Vigenère and substitution solvers, XOR analysis; image analyzer (bit planes, LSB, EXIF, PNG/JPEG structure, PNG size repair, colour palette, GIF frames and two-image compare); file analyzer (signatures, buried files, ZIP, strings, hex, entropy, header repair); RSA solver (Fermat, Pollard rho, Wiener, small exponent, Håstad); audio analyzer (spectrogram, DTMF, Morse); network/pcap analyzer (HTTP, DNS, cleartext credentials, flags); converters, JWT, hash-type identification and a writeup notebook.")))
         v.addWidget(label(f"{t('للاستخدام التعليمي في المسابقات والمختبرات فقط.', 'For educational use in competitions and labs only.')} · v{__version__} · MIT License", "hint"))
         self.v.addWidget(f)
         self.end()
+
+
+# =================================================================== AUDIO
+class SpectroView(QLabel):
+    def __init__(self):
+        super().__init__()
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet("background:#07121f;border:1px solid #d5dbe4")
+        self._img = None
+
+    def set_image(self, gray, zoom_y=2):
+        from PyQt5.QtGui import QImage, QPixmap
+        h, w = gray.shape
+        # map grayscale to a blue->amber heat ramp
+        import numpy as np
+        g = gray.astype(np.float32) / 255.0
+        r = np.clip(1.6 * g - 0.2, 0, 1)
+        gg = np.clip(1.5 * g - 0.3, 0, 1)
+        b = np.clip(1.2 - 1.4 * g, 0, 1)
+        rgb = np.dstack([(r * 255), (gg * 255), (b * 255)]).astype(np.uint8)
+        rgb = np.ascontiguousarray(rgb)
+        img = QImage(rgb.data, w, h, w * 3, QImage.Format_RGB888).copy()
+        pm = QPixmap.fromImage(img)
+        self.setPixmap(pm.scaled(max(w, 700), h * zoom_y, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+
+
+class AudioPage(Page):
+    def __init__(self, win):
+        super().__init__(win, t("6 · محلّل الصوت", "6 · Audio analyzer"))
+        self.v.addLayout(when_box(
+            t("التحدي ملف صوت WAV: العلم مخفي في الطيف (Spectrogram)، أو نغمات هاتف DTMF، أو شيفرة مورس مسموعة.",
+              "the challenge is a WAV sound file: the flag hides in the spectrogram, in DTMF phone tones, or in audible Morse."),
+            t("ملفات MP3/OGG (حوّلها إلى WAV أولاً)، والصوت المخفي بكلمة سر (DeepSound على Windows).",
+              "MP3/OGG files (convert to WAV first), or audio hidden with a password (DeepSound on Windows).")))
+        drop = DropArea(t("اسحب ملف WAV هنا أو اضغط", "Drop a WAV file here or click"))
+        drop.fileChosen.connect(self.load_path)
+        self.v.addWidget(drop)
+        self.samples = None
+        self.rate = 0
+        self.work = QWidget()
+        wv = QVBoxLayout(self.work)
+        wv.setContentsMargins(0, 0, 0, 0)
+        wv.setSpacing(12)
+        f1, v1 = card(t("الطيف الترددي (Spectrogram)", "Spectrogram"))
+        v1.addWidget(label(t("ابحث عن كتابة أو رسمة في الصورة. المحور الأفقي زمن، والعمودي تردد (المنخفض في الأسفل).",
+                             "Look for writing or a drawing in the image. Horizontal is time, vertical is frequency (low at the bottom)."), "hint"))
+        self.info = label("", "hint")
+        v1.addWidget(self.info)
+        self.spec = SpectroView()
+        sc = QScrollArea()
+        sc.setWidget(self.spec)
+        sc.setWidgetResizable(True)
+        sc.setMinimumHeight(300)
+        v1.addWidget(sc)
+        self.zoom = QComboBox()
+        self.zoom.addItems(["×1", "×2", "×3"])
+        self.zoom.setCurrentIndex(1)
+        self.zoom.currentIndexChanged.connect(self.draw_spec)
+        v1.addLayout(row(QLabel(t("تكبير عمودي", "vertical zoom")), self.zoom,
+                         button(t("احفظ صورة الطيف", "Save spectrogram image"), "lite", self.save_spec)))
+        wv.addWidget(f1)
+        f2, v2 = card(t("فك تلقائي", "Automatic decoders"))
+        v2.addLayout(row(button(t("☎ فك نغمات الهاتف DTMF", "☎ Decode DTMF phone tones"), "go", self.do_dtmf),
+                         button(t("• − فك مورس من الصوت", "• − Decode Morse from audio"), None, self.do_morse)))
+        self.aout = Browser(self.link, 0)
+        self.aout.hide()
+        v2.addWidget(self.aout)
+        wv.addWidget(f2)
+        self.work.hide()
+        self.v.addWidget(self.work)
+        self.end()
+
+    def load_path(self, p):
+        with open(p, "rb") as fh:
+            self.load_bytes(fh.read(), os.path.basename(p))
+
+    def load_bytes(self, data, name):
+        self.win.state["audio"] = (data, name)
+        res = AU.read_wav(data)
+        if not res:
+            self.work.show()
+            self.info.setText(t("تعذّرت قراءة الملف كـ WAV (PCM). حوّله إلى WAV أولاً.",
+                                "Could not read this as a PCM WAV. Convert it to WAV first."))
+            self.spec.clear()
+            self.aout.hide()
+            return
+        self.samples, self.rate, inf = res
+        self.info.setText(t(
+            f"{inf['codec']} · {inf['rate']} هرتز · {inf['channels']} قناة · {inf['bits']} بت · {inf['seconds']:.2f} ثانية",
+            f"{inf['codec']} · {inf['rate']} Hz · {inf['channels']} ch · {inf['bits']}-bit · {inf['seconds']:.2f} s"))
+        self.draw_spec()
+        self.aout.hide()
+        self.work.show()
+
+    def draw_spec(self):
+        if self.samples is None:
+            return
+        with busy():
+            img, _ = AU.spectrogram(self.samples, self.rate)
+        self._spec_img = img
+        self.spec.set_image(img, self.zoom.currentIndex() + 1)
+
+    def save_spec(self):
+        if getattr(self, "_spec_img", None) is None:
+            return
+        from PyQt5.QtGui import QImage
+        img = self._spec_img
+        h, w = img.shape
+        arr = np.ascontiguousarray(np.dstack([img, img, img]))
+        p, _ = QFileDialog.getSaveFileName(self, t("حفظ", "Save"), "spectrogram.png", "PNG (*.png)")
+        if p:
+            QImage(arr.data, w, h, w * 3, QImage.Format_RGB888).copy().save(p)
+            self.win.toast(t("تم الحفظ ✓", "Saved ✓"))
+
+    def do_dtmf(self):
+        with busy():
+            digits = AU.detect_dtmf(self.samples, self.rate)
+        h = result_box("DTMF", digits) if digits else f"<p>{t('لم تُكتشف نغمات DTMF واضحة.', 'No clear DTMF tones detected.')}</p>"
+        self.aout.setHtml(h)
+        self.aout.show()
+        self.aout.fit(200)
+
+    def do_morse(self):
+        with busy():
+            code, text = AU.morse_from_audio(self.samples, self.rate)
+        if not code:
+            h = f"<p>{t('لم يُكتشف مورس في الصوت.', 'No Morse found in the audio.')}</p>"
+        else:
+            h = result_box(t("رموز مورس", "Morse symbols"), code, use=False) + result_box(t("النص", "Text"), text)
+        self.aout.setHtml(h)
+        self.aout.show()
+        self.aout.fit(260)
+
+
+# =================================================================== PCAP
+class PcapPage(Page):
+    def __init__(self, win):
+        super().__init__(win, t("7 · تحليل الشبكة (pcap)", "7 · Network capture (pcap)"))
+        self.v.addLayout(when_box(
+            t("التحدي ملف pcap أو pcapng: العلم في طلبات HTTP أو استعلامات DNS، وكثيراً كلمات سر مُرسَلة بوضوح.",
+              "the challenge is a pcap/pcapng: the flag is in HTTP requests or DNS queries, often with cleartext passwords."),
+            t("التحليل العميق والتجميع الكامل للجلسات: افتحه في Wireshark. هنا تأخذ النظرة الأولى السريعة.",
+              "deep analysis and full stream reassembly: open it in Wireshark. Here you get the quick first look.")))
+        drop = DropArea(t("اسحب ملف pcap / pcapng هنا أو اضغط", "Drop a pcap / pcapng file here or click"))
+        drop.fileChosen.connect(self.load_path)
+        self.v.addWidget(drop)
+        self.work = QWidget()
+        wv = QVBoxLayout(self.work)
+        wv.setContentsMargins(0, 0, 0, 0)
+        wv.setSpacing(12)
+        f, v = card(t("ملخص الالتقاط", "Capture summary"))
+        self.sum = Browser(self.link)
+        v.addWidget(self.sum)
+        wv.addWidget(f)
+        self.fcard, v = card(t("أعلام وكلمات سر بالوضوح", "Flags and cleartext credentials"))
+        self.creds = Browser(self.link)
+        v.addWidget(self.creds)
+        wv.addWidget(self.fcard)
+        f, v = card(t("طلبات HTTP", "HTTP requests"))
+        self.http = Browser(self.link)
+        v.addWidget(self.http)
+        wv.addWidget(f)
+        f, v = card(t("استعلامات DNS", "DNS queries"))
+        self.dns = Browser(self.link)
+        v.addWidget(self.dns)
+        wv.addWidget(f)
+        self.work.hide()
+        self.v.addWidget(self.work)
+        self.end()
+
+    def load_path(self, p):
+        with open(p, "rb") as fh:
+            self.load_bytes(fh.read(), os.path.basename(p))
+
+    def load_bytes(self, data, name):
+        self.win.state["pcap"] = (data, name)
+        with busy():
+            r = PC.analyze(data)
+        if not r["count"]:
+            self.work.show()
+            self.sum.setHtml(f"<p>{t('ليس ملف pcap/pcapng معروف أو لا يحتوي حزماً.', 'Not a recognized pcap/pcapng, or no packets.')}</p>")
+            self.sum.fit()
+            for b in (self.creds, self.http, self.dns):
+                b.setHtml("")
+            return
+        proto = " · ".join(f"{k}: {v}" for k, v in r["protocols"].most_common())
+        talk = ", ".join(f"{ip} ({n})" for ip, n in r["talkers"].most_common(6))
+        ports = ", ".join(f"{p} ({n})" for p, n in r["ports"].most_common(8))
+        self.sum.setHtml(kv_table([
+            (t("الصيغة", "Format"), r["format"]), (t("عدد الحزم", "Packets"), r["count"]),
+            (t("البروتوكولات", "Protocols"), proto), (t("أكثر العناوين", "Top talkers"), talk),
+            (t("المنافذ الوجهة", "Dest ports"), ports)]))
+        self.sum.fit(320)
+        h = ""
+        for flag, where in r["flags"]:
+            h += note("g", f"{flag}      ({where})")
+        for kind, where, value in r["creds"]:
+            h += note("r", f"{kind} — {value}      ({where})")
+        if not h:
+            h = f"<p>{t('لا أعلام ولا كلمات سر ظاهرة في الحمولات. افحص HTTP و DNS أدناه، أو افتحه في Wireshark.', 'No visible flags or credentials in payloads. Check HTTP and DNS below, or open it in Wireshark.')}</p>"
+        self.creds.setHtml(h)
+        self.creds.fit(400)
+        self.http.setHtml("".join(f"<p dir='ltr' style='font-family:{MONO};font-size:12px'>{mark_flags(x)}</p>" for x in r["http"][:120])
+                          or f"<p>{t('لا طلبات HTTP نصية.', 'No cleartext HTTP requests.')}</p>")
+        self.http.fit(360)
+        self.dns.setHtml("".join(f"<p dir='ltr' style='font-family:{MONO};font-size:12px'>{mark_flags(x)}</p>" for x in r["dns"][:160])
+                         or f"<p>{t('لا استعلامات DNS.', 'No DNS queries.')}</p>")
+        self.dns.fit(320)
+        self.work.show()
+
+
+# =================================================================== NOTEBOOK
+class NotebookPage(Page):
+    def __init__(self, win):
+        super().__init__(win, t("دفتر الحلول (Writeup)", "Writeup notebook"))
+        self.v.addWidget(label(t(
+            "كل علم تجده الأداة يُسجَّل هنا تلقائياً. اكتب ملاحظاتك ثم صدّر writeup جاهزاً بصيغة Markdown.",
+            "Every flag the tool finds is logged here automatically. Add your notes, then export a ready Markdown writeup."), "hint"))
+        f, v = card(t("الأعلام المكتشفة", "Flags found"))
+        self.flags = Browser(self.link)
+        v.addWidget(self.flags)
+        v.addLayout(row(button(t("تحديث", "Refresh"), "lite", self.refresh),
+                        button(t("امسح القائمة", "Clear list"), "lite", self.clear)))
+        self.v.addWidget(f)
+        f, v = card(t("ملاحظات الحل", "Solution notes"))
+        self.notes = mono_edit(t("خطوات الحل، الأفكار، الأوامر ...", "solving steps, ideas, commands …"), 200)
+        v.addWidget(self.notes)
+        v.addLayout(row(button(t("📄 صدّر writeup (Markdown)", "📄 Export writeup (Markdown)"), "go", self.export)))
+        self.v.addWidget(f)
+        self.end()
+
+    def showEvent(self, e):
+        self.refresh()
+        super().showEvent(e)
+
+    def refresh(self):
+        if not FLAG_LOG:
+            self.flags.setHtml(f"<p style='color:{MUTE}'>{t('لم يُكتشف أي علم بعد.', 'No flags found yet.')}</p>")
+            self.flags.fit(80)
+            return
+        rows = [(f, src or t("—", "—")) for f, src in FLAG_LOG]
+        self.flags.setHtml(kv_table(rows))
+        self.flags.fit(360)
+
+    def clear(self):
+        FLAG_LOG.clear()
+        self.refresh()
+
+    def export(self):
+        lines = ["# CTF Writeup", ""]
+        if FLAG_LOG:
+            lines.append("## Flags found")
+            for fl, src in FLAG_LOG:
+                lines.append(f"- `{fl}`" + (f"  ({src})" if src else ""))
+            lines.append("")
+        notes = self.notes.toPlainText().strip()
+        if notes:
+            lines += ["## Notes", notes, ""]
+        lines.append(f"---\n*MIFTAH v{__version__} — {AUTHOR}*")
+        p, _ = QFileDialog.getSaveFileName(self, t("حفظ", "Save"), "writeup.md", "Markdown (*.md)")
+        if p:
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines))
+            self.win.toast(t("صُدّر الـ writeup ✓", "Writeup exported ✓"))
 
 
 # =================================================================== MAIN WINDOW
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.state = {"image": None, "file": None, "tab": "home", "decode": ""}
+        self.state = {"image": None, "file": None, "audio": None, "pcap": None, "tab": "home", "decode": ""}
         self.setWindowTitle(f"{APP_NAME} {APP_NAME_AR} — CTF Toolkit · {AUTHOR}")
         self.setWindowIcon(QIcon(resource("assets", "miftah.png")))
         self.resize(1320, 860)
+        from PyQt5.QtCore import QSettings
+        raw = QSettings("MIFTAH", "MIFTAH").value("flag_format", "")
+        if raw:
+            set_user_flag(C.compile_flag_format(raw))
+            USER_FLAG["raw"] = raw
         self.build()
 
     def build(self):
@@ -1275,9 +1678,10 @@ class MainWindow(QMainWindow):
         self.navb, self.pages = {}, {}
         grp = QButtonGroup(self)
         classes = {"home": HomePage, "decode": DecodePage, "image": ImagePage, "file": FilePage, "rsa": RsaPage,
-                   "convert": ConvertPage, "guide": GuidePage, "cmds": CmdsPage, "about": AboutPage}
+                   "convert": ConvertPage, "audio": AudioPage, "pcap": PcapPage, "notes": NotebookPage,
+                   "guide": GuidePage, "cmds": CmdsPage, "about": AboutPage}
         for key, num, names in TABS:
-            if key in ("decode", "guide"):
+            if key in ("decode", "notes"):
                 sep = QFrame()
                 sep.setFixedHeight(1)
                 sep.setStyleSheet("background:#2b4a75;margin:6px 14px")
@@ -1313,11 +1717,10 @@ class MainWindow(QMainWindow):
         # restore state
         if self.state.get("decode"):
             self.pages["decode"].inp.setPlainText(self.state["decode"])
-        img, fil = self.state.get("image"), self.state.get("file")
-        if img:
-            self.pages["image"].load_bytes(*img)
-        if fil:
-            self.pages["file"].load_bytes(*fil)
+        for key in ("image", "file", "audio", "pcap"):
+            st = self.state.get(key)
+            if st:
+                self.pages[key].load_bytes(*st)
         self.show_tab(self.state.get("tab", "home"))
 
     def toggle_lang(self):
@@ -1327,6 +1730,8 @@ class MainWindow(QMainWindow):
 
     def show_tab(self, key):
         self.state["tab"] = key
+        names = {k: nm for k, _, nm in TABS}.get(key)
+        USER_FLAG["src"] = (t(*names) if names else "")
         self.navb[key].setChecked(True)
         self.stack.setCurrentWidget(self.pages[key])
 
@@ -1334,7 +1739,14 @@ class MainWindow(QMainWindow):
         with open(path, "rb") as f:
             data = f.read()
         name = os.path.basename(path)
-        if F.detect_type(data)[1] in F.IMAGE_EXT or name.lower().endswith((".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")):
+        low = name.lower()
+        if data[:4] == b"RIFF" and data[8:12] == b"WAVE" or low.endswith(".wav"):
+            self.show_tab("audio")
+            self.pages["audio"].load_bytes(data, name)
+        elif data[:4] in (b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x0a\x0d\x0d\x0a") or low.endswith((".pcap", ".pcapng", ".cap")):
+            self.show_tab("pcap")
+            self.pages["pcap"].load_bytes(data, name)
+        elif F.detect_type(data)[1] in F.IMAGE_EXT or low.endswith((".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")):
             self.show_tab("image")
             self.pages["image"].load_bytes(data, name)
         else:
@@ -1374,6 +1786,8 @@ class MainWindow(QMainWindow):
             fp = self.pages["file"]
             self.show_tab("image")
             self.pages["image"].load_bytes(fp.data, fp.name)
+        elif kind == "cmp":
+            self.pages["image"].do_compare(val)
 
 
 def main():
