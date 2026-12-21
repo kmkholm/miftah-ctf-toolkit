@@ -8,7 +8,7 @@ challenges hide). Everything is read-only.
 import struct
 from collections import Counter
 
-from .core import FLAG_B, b2s
+from .core import FLAG_B, b2s, printable_flag
 
 ETHERTYPE = {0x0800: "IPv4", 0x86DD: "IPv6", 0x0806: "ARP"}
 IPPROTO = {1: "ICMP", 6: "TCP", 17: "UDP"}
@@ -54,12 +54,20 @@ def packets(data):
 
 
 def _parse(linktype, pkt):
-    """Return (src, dst, proto, sport, dport, payload) or None."""
+    """Return (src, dst, proto, sport, dport, payload, vlans, icmp_seq) or None.
+    802.1Q / 802.1ad (QinQ) VLAN tags are stripped and their IDs collected."""
     off = 14 if linktype == 1 else (4 if linktype == 0 else 0)  # Ethernet or null/loopback
+    vlans = []
     if linktype == 1:
         if len(pkt) < 14:
             return None
         eth = struct.unpack(">H", pkt[12:14])[0]
+        p = 14
+        while eth in (0x8100, 0x88A8, 0x9100) and p + 4 <= len(pkt):  # VLAN / QinQ stack
+            vlans.append(struct.unpack(">H", pkt[p:p + 2])[0] & 0x0FFF)
+            eth = struct.unpack(">H", pkt[p + 2:p + 4])[0]
+            p += 4
+        off = p
         if eth != 0x0800:
             return None
     ip = pkt[off:]
@@ -72,6 +80,7 @@ def _parse(linktype, pkt):
     l4 = ip[ihl:]
     sport = dport = 0
     payload = b""
+    icmp_seq = None
     if proto == 6 and len(l4) >= 20:  # TCP
         sport, dport = struct.unpack(">HH", l4[0:4])
         doff = (l4[12] >> 4) * 4
@@ -79,14 +88,17 @@ def _parse(linktype, pkt):
     elif proto == 17 and len(l4) >= 8:  # UDP
         sport, dport = struct.unpack(">HH", l4[0:4])
         payload = l4[8:]
-    return src, dst, IPPROTO.get(proto, str(proto)), sport, dport, payload
+    elif proto == 1 and len(l4) >= 8:  # ICMP (type,code,csum,id,seq then data)
+        icmp_seq = struct.unpack(">H", l4[6:8])[0]
+        payload = l4[8:]
+    return src, dst, IPPROTO.get(proto, str(proto)), sport, dport, payload, vlans, icmp_seq
 
 
 def analyze(data):
     """Return a dict summarizing the capture."""
     pkts = packets(data)
     r = {"count": len(pkts), "protocols": Counter(), "talkers": Counter(), "ports": Counter(),
-         "http": [], "dns": [], "creds": [], "flags": [], "format": "unknown"}
+         "http": [], "dns": [], "creds": [], "flags": [], "vlans": Counter(), "format": "unknown"}
     if not pkts:
         return r
     r["format"] = "pcapng" if data[:4] == b"\x0a\x0d\x0d\x0a" else "pcap"
@@ -96,7 +108,9 @@ def analyze(data):
         if not p:
             r["protocols"]["non-IPv4"] += 1
             continue
-        src, dst, proto, sport, dport, payload = p
+        src, dst, proto, sport, dport, payload, vlans, icmp_seq = p
+        for v in vlans:
+            r["vlans"][v] += 1
         r["protocols"][proto] += 1
         r["talkers"][src] += 1
         if dport:
@@ -166,6 +180,32 @@ def _ftp_like(payload, src, dst, dport, r):
             r["creds"].append((f"{'FTP' if dport == 21 else 'cleartext'} {ln[:4].strip()}", f"{src} -> {dst}:{dport}", ln.strip()))
         elif up.startswith("AUTH ") and "LOGIN" in up:
             pass
+
+
+def vlan_report(data):
+    """Group ICMP traffic by VLAN and rebuild the payload of each VLAN in ICMP
+    sequence order -- the usual shape of a 'which VLAN is the real window' covert
+    channel. Returns a list of (vlan_id, packet_count, reconstructed_bytes, flags)."""
+    buckets = {}
+    for linktype, pkt in packets(data):
+        p = _parse(linktype, pkt)
+        if not p:
+            continue
+        _, _, proto, _, _, payload, vlans, icmp_seq = p
+        if proto != "ICMP" or not vlans:
+            continue
+        key = vlans[-1]  # innermost (C-tag) VLAN
+        buckets.setdefault(key, []).append((icmp_seq if icmp_seq is not None else 0, payload))
+    out = []
+    for vid, items in sorted(buckets.items()):
+        items.sort(key=lambda x: x[0])
+        joined = b"".join(pl for _, pl in items)
+        first = bytes(pl[0] for _, pl in items if pl)  # one byte per packet, in order
+        flags = sorted({b2s(printable_flag(blob)) for blob in (joined, first)
+                        if printable_flag(blob)})
+        out.append((vid, len(items), joined, first, flags))
+    out.sort(key=lambda c: (0 if c[4] else 1, -c[1]))
+    return out
 
 
 def _dns_query(payload):

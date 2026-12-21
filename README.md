@@ -19,13 +19,13 @@ Double-click it. Nothing to install, no Python, no internet. No data leaves the 
 | # | Tool | Use it when | Not for |
 |---|------|-------------|---------|
 | ★ | **Start here** | You do not know where to begin: drop the file or paste the text and MIFTAH opens the right tool. Set your competition's flag format (e.g. `ANU{...}`) to highlight it everywhere. | — |
-| 1 | **Cipher & encoding detector** | Strange text: Base64/32/58/85, hex, binary, Morse, ROT13/47, Caesar, Atbash, Affine, Vigenère (auto-solve), **monoalphabetic substitution solver**, rail fence, Bacon, Brainfuck/Ook!, Braille, XOR, hash-type identification. Multi-layer auto-decoding shows the chain (e.g. Base64 → Hex). | Files, images, big RSA numbers |
-| 2 | **Image analyzer** | PNG/JPG/BMP/GIF steganography: EXIF/GPS, PNG chunks and CRC, wrong PNG height repair, data after the image end, 39 bit/colour planes (like StegSolve), LSB auto-scan and manual extraction (like zsteg), **colour palette, GIF frame splitter, two-image XOR/diff compare**. | steghide passwords (use stegseek), QR codes (zbarimg) |
+| 1 | **Cipher & encoding detector** | Strange text: Base64/32/58/85 (incl. **custom-alphabet Base64**), hex, binary, Morse, ROT13/47, Caesar, Atbash, Affine, Vigenère (auto-solve), **Beaufort**, **monoalphabetic substitution solver**, rail fence, Bacon, Brainfuck/Ook!, Braille, XOR (incl. **repeating-key auto-break**), hash-type identification. Multi-layer auto-decoding shows the chain (e.g. Base64 → Hex). | Files, images, big RSA numbers |
+| 2 | **Image analyzer** | PNG/JPG/BMP/GIF steganography: EXIF/GPS, PNG chunks and CRC, wrong PNG height repair, data after the image end, 39 bit/colour planes (like StegSolve), LSB auto-scan and manual extraction (like zsteg), **colour palette, colour-grid → text, GIF frame splitter, two-image XOR/diff compare**. | steghide passwords (use stegseek), QR codes (zbarimg) |
 | 3 | **File analyzer** | Unknown or broken files: real type, extension mismatch, entropy chart, flag search (text, UTF-16, Base64, hex, reversed), buried files with carving (like binwalk), ZIP listing and extraction, strings, hex viewer, header repair. | Deep memory or binary analysis |
 | 4 | **RSA & math** | Numbers n, e, c: small factors, Fermat, Pollard rho, Wiener, small exponent, known p/q/d; big-number calculator, CRT and Håstad. | Very large n with no weakness |
 | 5 | **Converters & JWT** | Number bases, text encodings, JWT decoding with alg hints, Unix timestamps, hashes, and ranked **hash-type identification** (MD5…Argon2, bcrypt, Django, NetNTLM, Kerberos) with the matching hashcat/john mode. | — |
 | 6 | **Audio analyzer** | WAV sound files: **spectrogram** (text/drawings hidden in the sound), **DTMF** phone-tone decoding, and **Morse from audio**. | MP3/OGG (convert to WAV first), steghide-password audio |
-| 7 | **Network / pcap** | pcap / pcapng captures: protocol summary, top talkers, **HTTP requests, DNS queries, cleartext credentials** (HTTP Basic, FTP, POST bodies) and flags in payloads. | Deep stream reassembly (use Wireshark) |
+| 7 | **Network / pcap** | pcap / pcapng captures: protocol summary, top talkers, **HTTP requests, DNS queries, cleartext credentials** (HTTP Basic, FTP, POST bodies), flags in payloads, and **VLAN / QinQ tags with per-VLAN ICMP covert-channel reconstruction**. | Deep stream reassembly (use Wireshark) |
 | ✎ | **Writeup notebook** | Every flag MIFTAH finds is logged automatically; add notes and export a ready Markdown writeup. | — |
 | ? | **Solving guide** | Step-by-step order for each challenge type, with links into the tool and copyable Kali commands. | — |
 | $ | **Kali commands** | Searchable, ready-to-copy commands for the tools that run outside MIFTAH. | — |
@@ -83,13 +83,13 @@ Tests: `python3 -m pytest tests -q`
 
 ### متى أستخدم كل أداة؟
 - **ابدأ هنا:** اسحب ملف التحدي أو الصق النص، فتأخذك الأداة إلى المكان الصحيح. يمكنك ضبط صيغة علم مسابقتك (مثل `ANU{...}`) ليُبرزها البرنامج بالذهبي في كل مكان.
-- **1 · كاشف التشفير:** نص غريب (Base64، hex، Morse، Caesar، Vigenère، XOR، هاش...). زر «فك تلقائي» يجرّب كل شيء ويعرض سلسلة الفك، مع **حل شفرة الإبدال** و**تحديد نوع الهاش**.
-- **2 · محلّل الصور:** صورة فيها علم مخفي: EXIF، نصوص PNG، إصلاح الأبعاد، بيانات بعد نهاية الصورة، طبقات البتات، LSB، **لوحة الألوان، فصل إطارات GIF، ومقارنة/دمج صورتين بـ XOR**.
+- **1 · كاشف التشفير:** نص غريب (Base64، hex، Morse، Caesar، Vigenère، XOR، هاش...). زر «فك تلقائي» يجرّب كل شيء ويعرض سلسلة الفك، مع **حل شفرة الإبدال**، **شفرة Beaufort**، **Base64 بأبجدية مخصّصة**، **كسر XOR بمفتاح متكرّر تلقائياً**، و**تحديد نوع الهاش**.
+- **2 · محلّل الصور:** صورة فيها علم مخفي: EXIF، نصوص PNG، إصلاح الأبعاد، بيانات بعد نهاية الصورة، طبقات البتات، LSB، **لوحة الألوان، شبكة الألوان ← نص، فصل إطارات GIF، ومقارنة/دمج صورتين بـ XOR**.
 - **3 · محلّل الملفات:** ملف مجهول أو تالف: النوع الحقيقي، الملفات المدفونة واستخراجها، ZIP، strings، hex، وإصلاح بداية الملف.
 - **4 · RSA والرياضيات:** أرقام n و e و c: يجرّب الهجمات المعروفة تلقائياً.
 - **5 · المحوّلات و JWT:** الأنظمة العددية، الترميزات، JWT، الوقت، والهاش، وتحديد نوع الهاش مع أمر hashcat المناسب.
 - **6 · محلّل الصوت:** ملف WAV: الطيف الترددي (الكتابة تظهر كصورة)، فك نغمات الهاتف DTMF، وفك مورس من الصوت.
-- **7 · تحليل الشبكة:** ملف pcap: ملخص البروتوكولات، طلبات HTTP، استعلامات DNS، وكلمات السر المُرسَلة بوضوح.
+- **7 · تحليل الشبكة:** ملف pcap: ملخص البروتوكولات، طلبات HTTP، استعلامات DNS، كلمات السر المُرسَلة بوضوح، و**وسوم VLAN/QinQ مع إعادة بناء قنوات ICMP الخفية لكل VLAN**.
 - **دفتر الحلول:** يسجّل كل علم تجده الأداة تلقائياً، ويصدّر writeup جاهزاً بصيغة Markdown.
 - **دليل الحل** و **أوامر Kali:** خطوات مرتبة لكل نوع تحدٍّ، وأوامر جاهزة للنسخ.
 

@@ -534,6 +534,38 @@ def palette_info(rgba: np.ndarray):
     return len(uniq), top
 
 
+def _line_segments(colors):
+    """Split a 1-D list of colours into runs; return the centre index of each run."""
+    centres, start = [], 0
+    for i in range(1, len(colors) + 1):
+        if i == len(colors) or colors[i] != colors[start]:
+            centres.append((start + i - 1) // 2)
+            start = i
+    return centres
+
+
+def color_grid_decode(rgba: np.ndarray, max_cells: int = 8192):
+    """Read a grid of solid-colour cells left-to-right, top-to-bottom and turn each
+    cell's R,G,B into three bytes. Many stego challenges hide ASCII this way.
+    Returns (rows, cols, data_bytes) or None if no clean grid is found."""
+    arr = rgba[..., :3]
+    h, w = arr.shape[:2]
+    if h < 2 or w < 2:
+        return None
+    mid_row = [tuple(int(v) for v in arr[h // 2, x]) for x in range(w)]
+    mid_col = [tuple(int(v) for v in arr[y, w // 2]) for y in range(h)]
+    xs = _line_segments(mid_row)
+    ys = _line_segments(mid_col)
+    if not xs or not ys or len(xs) * len(ys) > max_cells:
+        return None
+    data = bytearray()
+    for y in ys:
+        for x in xs:
+            r, g, bb = (int(v) for v in arr[y, x][:3])
+            data += bytes([r, g, bb])
+    return len(ys), len(xs), bytes(data)
+
+
 def combine_images(a: np.ndarray, b: np.ndarray, op: str) -> np.ndarray:
     """XOR / difference / AND / OR / add two RGBA images (clipped to the smaller size)."""
     h = min(a.shape[0], b.shape[0])

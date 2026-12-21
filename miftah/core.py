@@ -156,6 +156,24 @@ def vigenere(s: str, key: str, decrypt=True) -> str:
     return "".join(out)
 
 
+def beaufort(s: str, key: str) -> str:
+    """Beaufort cipher (the admiral's cipher). C = K - P, which makes it its own
+    inverse: encrypt and decrypt are the same operation. Not Vigenère (P + K)."""
+    key = re.sub(r"[^a-z]", "", key.lower())
+    if not key:
+        return s
+    out, j = [], 0
+    for ch in s:
+        if ch.isascii() and ch.isalpha():
+            base = 65 if ch.isupper() else 97
+            k = ord(key[j % len(key)]) - 97
+            j += 1
+            out.append(chr((k - (ord(ch) - base)) % 26 + base))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def affine_decrypt(s: str, a: int, b: int) -> str:
     ai = pow(a, -1, 26)
     out = []
@@ -295,6 +313,47 @@ def from_base64(s: str):
         return base64.b64decode(t, validate=True)
     except (binascii.Error, ValueError):
         return None
+
+
+STD_B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+
+def from_base64_custom(s: str, alphabet: str, pad: str = "="):
+    """Decode Base64 that was built with a *custom* 64-symbol alphabet (a common
+    CTF twist, e.g. the order 0-9 a-z A-Z + /). Give the 64 symbols in value
+    order; padding is optional."""
+    alphabet = (alphabet or STD_B64_ALPHABET).strip()
+    if len(alphabet) != 64 or len(set(alphabet)) != 64:
+        return None
+    t = re.sub(r"\s", "", s)
+    if pad:
+        t = t.rstrip(pad)
+    lut = {c: i for i, c in enumerate(alphabet)}
+    bits = []
+    for c in t:
+        if c not in lut:
+            return None
+        bits.append(format(lut[c], "06b"))
+    stream = "".join(bits)
+    n = len(stream) // 8
+    if n == 0:
+        return b""
+    return bytes(int(stream[i * 8:i * 8 + 8], 2) for i in range(n))
+
+
+def expand_alphabet(spec: str) -> str:
+    """Turn a short spec like '0-9a-zA-Z+/' into the full 64-character alphabet."""
+    spec = (spec or "").strip()
+    out, i = [], 0
+    while i < len(spec):
+        if i + 2 < len(spec) and spec[i + 1] == "-":
+            for cc in range(ord(spec[i]), ord(spec[i + 2]) + 1):
+                out.append(chr(cc))
+            i += 3
+        else:
+            out.append(spec[i])
+            i += 1
+    return "".join(out)
 
 
 def from_base32(s: str):
@@ -712,6 +771,95 @@ def xor_brute(b: bytes, top=8):
 def xor_known_prefix(b: bytes, prefix: str) -> bytes:
     p = prefix.encode()
     return bytes(b[i] ^ p[i] for i in range(min(len(p), len(b))))
+
+
+def _hamming(a: bytes, b: bytes) -> int:
+    return sum(bin(x ^ y).count("1") for x, y in zip(a, b))
+
+
+def xor_guess_keylen(b: bytes, max_keylen=40, top=8):
+    """Estimate the length of a repeating XOR key by the normalised Hamming
+    distance between key-sized blocks (Kasiski/edit-distance idea). Returns the
+    most likely lengths, best first. The guess is a hint; xor_repeating_analyze
+    confirms it by actually decoding each candidate."""
+    scores = []
+    limit = min(max_keylen, len(b) // 4)
+    for kl in range(2, limit + 1):
+        blocks = [b[i * kl:(i + 1) * kl] for i in range(len(b) // kl)]
+        pairs = [(blocks[i], blocks[i + 1]) for i in range(min(12, len(blocks) - 1))]
+        if not pairs:
+            continue
+        d = sum(_hamming(x, y) for x, y in pairs) / len(pairs) / kl
+        scores.append((d, kl))
+    scores.sort()
+    return [kl for _, kl in scores[:top]]
+
+
+_ETAOIN = b"ETAOIN SHRDLUetaoin shrdlu"
+
+
+def _col_score(o: bytes) -> float:
+    """Score a single-byte-XOR column: reward letters and spaces, lightly reward
+    other printables, punish non-printable bytes. Robust even on short columns."""
+    s = 0.0
+    for x in o:
+        if x in _ETAOIN:
+            s += 3.0
+        elif 65 <= x <= 90 or 97 <= x <= 122 or x == 32:
+            s += 1.5
+        elif 32 <= x < 127:
+            s += 0.2
+        else:
+            s -= 2.0
+    return s
+
+
+def xor_repeating_solve(b: bytes, keylen: int):
+    """Recover a repeating XOR key of the given length column-by-column, picking
+    the byte that makes each column most English-like. Returns (key, plaintext)."""
+    key = bytearray()
+    for col in range(keylen):
+        chunk = b[col::keylen]
+        best_k, best_s = 0, -1e18
+        for k in range(256):
+            s = _col_score(bytes(x ^ k for x in chunk))
+            if s > best_s:
+                best_s, best_k = s, k
+        key.append(best_k)
+    return bytes(key), xor_bytes(b, bytes(key))
+
+
+def printable_flag(b: bytes):
+    """A FLAG_B match that is wholly printable ASCII (so stray '{'..'}' bytes in
+    binary do not count as a flag). Returns the match bytes or None."""
+    for m in FLAG_B.finditer(b):
+        if all(32 <= x < 127 for x in m.group()):
+            return m.group()
+    return None
+
+
+def xor_repeating_analyze(b: bytes, max_keylen=40):
+    """Full automatic repeating-key XOR break: guess the key length, then recover
+    the key and plaintext. Returns a list of (keylen, key, plaintext) candidates,
+    a real flag first, otherwise the most text-like result."""
+    cand_lens = xor_guess_keylen(b, max_keylen)
+    # also try small divisors of the top guesses (a length's multiples score alike)
+    extra = {d for kl in cand_lens[:3] for d in range(2, kl) if kl % d == 0}
+    out, seen = [], set()
+    for kl in list(cand_lens) + sorted(extra):
+        if kl in seen:
+            continue
+        seen.add(kl)
+        key, pt = xor_repeating_solve(b, kl)
+        out.append((kl, key, pt))
+    def rank(c):
+        pr = round(printable_ratio(c[2].decode("latin-1")), 3)
+        # a flag only counts as a tie-breaker when the whole text is clearly readable
+        flag = 1 if (pr > 0.85 and printable_flag(c[2])) else 0
+        # on a tie prefer the shortest period (a multiple decodes almost as well)
+        return (-flag, -pr, c[0])
+    out.sort(key=rank)
+    return out
 
 
 # ---------------------------------------------------------------- hashes

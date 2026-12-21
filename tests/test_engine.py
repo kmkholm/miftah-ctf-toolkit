@@ -129,3 +129,67 @@ def test_flag_format():
     rx = C.compile_flag_format("ANU{...}")
     assert rx.search("here ANU{secret_123} there")
     assert C.compile_flag_format("") is None
+
+
+def test_beaufort():
+    # Beaufort is its own inverse
+    assert C.beaufort(C.beaufort("ATTACKATDAWN", "KEY"), "KEY") == "ATTACKATDAWN"
+    # known vector: Beaufort("DEFEND", key "FORTIFICATION"...) — use a simple check
+    assert C.beaufort("AAAA", "BCDE") == "BCDE"  # C = K - 0 = K
+
+
+def test_custom_base64():
+    data = b"flag{custom_b64}"
+    alpha = C.expand_alphabet("0-9a-zA-Z+/")
+    assert len(alpha) == 64
+    # encode with the custom alphabet, then decode back
+    std = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    enc_std = base64.b64encode(data).decode().rstrip("=")
+    trans = str.maketrans(std, alpha)
+    enc_custom = enc_std.translate(trans)
+    assert C.from_base64_custom(enc_custom, alpha) == data
+    # wrong alphabet length is rejected
+    assert C.from_base64_custom(enc_custom, "ABC") is None
+
+
+def test_repeating_xor():
+    msg = (b"the flag for this challenge is flag{repeating_xor_is_not_secure} and "
+           b"here is some more ordinary english text so that every key column has "
+           b"plenty of letters to resolve the single byte xor key reliably now.")
+    key = b"miftah"
+    ct = C.xor_bytes(msg, key)
+    # given the correct length, the key and plaintext are recovered exactly
+    rk, pt = C.xor_repeating_solve(ct, len(key))
+    assert rk == key and pt == msg
+    # the automatic break ranks the real flag first
+    best = C.xor_repeating_analyze(ct, 20)[0]
+    assert C.printable_flag(best[2]) == b"flag{repeating_xor_is_not_secure}"
+
+
+def test_printable_flag():
+    assert C.printable_flag(b"junk flag{ok_123} more") == b"flag{ok_123}"
+    assert C.printable_flag(b"\xff\xfeAB{\x01\x02}\xff") is None
+
+
+def test_color_grid_decode():
+    # build a 3x4 grid where each cell's RGB spells 'flag{colour_grid_ok!}' (21 chars -> 7 cells)
+    text = b"flag{colour_grid_ok!}"  # 21 bytes = 7 cells of RGB
+    cols, rows = 7, 1
+    cell = 10
+    img = np.zeros((rows * cell, cols * cell, 4), np.uint8)
+    img[..., 3] = 255
+    for i in range(cols):
+        r, g, b = text[i * 3], text[i * 3 + 1], text[i * 3 + 2]
+        img[:, i * cell:(i + 1) * cell, 0] = r
+        img[:, i * cell:(i + 1) * cell, 1] = g
+        img[:, i * cell:(i + 1) * cell, 2] = b
+    res = F.color_grid_decode(img)
+    assert res is not None
+    assert res[2] == text
+
+
+def test_vlan_report():
+    from miftah import pcap as P
+    data = (S / "capture.pcap").read_bytes()
+    # capture.pcap has no VLANs; vlan_report should simply return an empty list
+    assert P.vlan_report(data) == []
