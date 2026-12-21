@@ -777,22 +777,41 @@ def _hamming(a: bytes, b: bytes) -> int:
     return sum(bin(x ^ y).count("1") for x, y in zip(a, b))
 
 
+def _ioc(data: bytes) -> float:
+    if len(data) < 2:
+        return 0.0
+    counts = [0] * 256
+    for x in data:
+        counts[x] += 1
+    n = len(data)
+    return sum(c * (c - 1) for c in counts) / (n * (n - 1))
+
+
 def xor_guess_keylen(b: bytes, max_keylen=40, top=8):
-    """Estimate the length of a repeating XOR key by the normalised Hamming
-    distance between key-sized blocks (Kasiski/edit-distance idea). Returns the
-    most likely lengths, best first. The guess is a hint; xor_repeating_analyze
-    confirms it by actually decoding each candidate."""
-    scores = []
+    """Estimate the length of a repeating XOR key. Combines two signals: the
+    normalised Hamming distance between key-sized blocks (good for text) and the
+    average per-column index of coincidence (good for binary plaintext, e.g. an
+    XORed PNG). Returns the most likely lengths, best first; xor_repeating_analyze
+    confirms each by actually decoding it."""
     limit = min(max_keylen, len(b) // 4)
+    ham, ioc = [], []
     for kl in range(2, limit + 1):
         blocks = [b[i * kl:(i + 1) * kl] for i in range(len(b) // kl)]
         pairs = [(blocks[i], blocks[i + 1]) for i in range(min(12, len(blocks) - 1))]
-        if not pairs:
-            continue
-        d = sum(_hamming(x, y) for x, y in pairs) / len(pairs) / kl
-        scores.append((d, kl))
-    scores.sort()
-    return [kl for _, kl in scores[:top]]
+        if pairs:
+            ham.append((sum(_hamming(x, y) for x, y in pairs) / len(pairs) / kl, kl))
+        cols = [b[i::kl] for i in range(kl)]
+        ioc.append((-sum(_ioc(c) for c in cols) / kl, kl))  # higher IoC = better
+    ham.sort()
+    ioc.sort()
+    # interleave the two rankings, de-duplicated, keeping the best of each first
+    ordered, seen = [], set()
+    for a, c in zip(ham, ioc):
+        for _, kl in (a, c):
+            if kl not in seen:
+                seen.add(kl)
+                ordered.append(kl)
+    return ordered[:top]
 
 
 _ETAOIN = b"ETAOIN SHRDLUetaoin shrdlu"
@@ -838,26 +857,63 @@ def printable_flag(b: bytes):
     return None
 
 
+_MAGIC = [
+    (b"\x89PNG\r\n\x1a\n", "PNG image"), (b"\xff\xd8\xff", "JPEG image"),
+    (b"GIF87a", "GIF image"), (b"GIF89a", "GIF image"), (b"BM", "BMP image"),
+    (b"PK\x03\x04", "ZIP archive"), (b"PK\x05\x06", "ZIP archive"),
+    (b"%PDF", "PDF document"), (b"\x1f\x8b", "GZIP data"), (b"Rar!", "RAR archive"),
+    (b"7z\xbc\xaf\x27\x1c", "7z archive"), (b"OggS", "OGG audio"),
+    (b"ID3", "MP3 audio"), (b"RIFF", "RIFF/WAV"), (b"\x7fELF", "ELF binary"),
+]
+
+
+def file_magic(b: bytes):
+    """Return a human label if the bytes begin with a known file signature."""
+    for sig, name in _MAGIC:
+        if b.startswith(sig):
+            return name
+    return None
+
+
+def xor_recover_key_padding(b: bytes, keylen: int, pad=0x00):
+    """Recover a repeating XOR key assuming the most common byte in each column is
+    `pad` in the plaintext. Ideal when the plaintext is a binary file full of 0x00
+    (PNG, ZIP, …) rather than English text. Returns (key, plaintext)."""
+    key = bytearray()
+    for col in range(keylen):
+        chunk = b[col::keylen]
+        counts = [0] * 256
+        for x in chunk:
+            counts[x] += 1
+        key.append(counts.index(max(counts)) ^ pad)
+    return bytes(key), xor_bytes(b, bytes(key))
+
+
 def xor_repeating_analyze(b: bytes, max_keylen=40):
-    """Full automatic repeating-key XOR break: guess the key length, then recover
-    the key and plaintext. Returns a list of (keylen, key, plaintext) candidates,
-    a real flag first, otherwise the most text-like result."""
+    """Full automatic repeating-key XOR break. For each likely key length it tries
+    three key-recovery strategies — English-text scoring and most-common-byte =
+    0x00 / 0x20 (for binary plaintext) — then ranks the results. A candidate that
+    decodes to a known file type (PNG, ZIP, …) or contains a real flag wins.
+    Returns a list of (keylen, key, plaintext, label) candidates, best first."""
     cand_lens = xor_guess_keylen(b, max_keylen)
-    # also try small divisors of the top guesses (a length's multiples score alike)
     extra = {d for kl in cand_lens[:3] for d in range(2, kl) if kl % d == 0}
     out, seen = [], set()
     for kl in list(cand_lens) + sorted(extra):
-        if kl in seen:
-            continue
-        seen.add(kl)
-        key, pt = xor_repeating_solve(b, kl)
-        out.append((kl, key, pt))
+        for strat in ("text", "pad00", "pad20"):
+            if strat == "text":
+                key, pt = xor_repeating_solve(b, kl)
+            else:
+                key, pt = xor_recover_key_padding(b, kl, 0x00 if strat == "pad00" else 0x20)
+            if (kl, key) in seen:
+                continue
+            seen.add((kl, key))
+            out.append((kl, key, pt, file_magic(pt) or ""))
+
     def rank(c):
         pr = round(printable_ratio(c[2].decode("latin-1")), 3)
-        # a flag only counts as a tie-breaker when the whole text is clearly readable
-        flag = 1 if (pr > 0.85 and printable_flag(c[2])) else 0
-        # on a tie prefer the shortest period (a multiple decodes almost as well)
-        return (-flag, -pr, c[0])
+        magic = 1 if c[3] else 0
+        flag = 1 if (c[3] or (pr > 0.85 and printable_flag(c[2]))) else 0
+        return (-magic, -flag, -pr, c[0])
     out.sort(key=rank)
     return out
 
