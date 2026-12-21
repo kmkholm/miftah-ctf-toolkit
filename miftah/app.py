@@ -180,6 +180,7 @@ OPS = [
     ("Affine brute force", lambda s, k, b: "\n".join(f"a={a} b={bb}   {o}" for a, bb, o in C.affine_brute(s))),
     ("Vigenère decrypt (key)", lambda s, k, b: C.vigenere(s, k or "key", True)),
     ("Vigenère encrypt (key)", lambda s, k, b: C.vigenere(s, k or "key", False)),
+    ("Beaufort (key — the admiral's cipher)", lambda s, k, b: C.beaufort(s, k or "key")),
     ("Rail fence decrypt (key = rails)", lambda s, k, b: C.rail_fence_decrypt(s, int(k or 3))),
     ("All rail fences 2–10", lambda s, k, b: "\n".join(f"{r}: {C.rail_fence_decrypt(s, r)}" for r in range(2, 11))),
     ("Bacon decode", lambda s, k, b: C.bacon_decode(s)), ("Brainfuck run", lambda s, k, b: C.run_brainfuck(s)),
@@ -187,6 +188,8 @@ OPS = [
     ("XOR with key (text or 0x-hex)", lambda s, k, b: C.xor_bytes(b, _key_bytes(k)).decode("latin-1")),
     ("XOR brute force (1 byte)", lambda s, k, b: "\n".join(f"key 0x{kk:02x}  {C.safe_text(o.encode('latin-1'))}" for kk, o in C.xor_brute(b))),
     ("XOR key from known start (key = flag{)", lambda s, k, b: _known_xor(b, k)),
+    ("XOR repeating-key auto-break", lambda s, k, b: _repeating_xor(b)),
+    ("From Base64 (custom alphabet in key, e.g. 0-9a-zA-Z+/)", lambda s, k, b: _custom_b64(s, k)),
     ("Text → hash identify", lambda s, k, b: "\n".join(f"{conf:>3}%  {n:<32} {h}" for n, conf, h in C.identify_hash(s)) or "not a known hash format"),
 ]
 
@@ -200,6 +203,30 @@ def _known_xor(b, k):
     key = C.xor_known_prefix(b, k or "flag{")
     return f"key bytes: {key.hex(' ')}\nkey text : {key.decode('latin-1')}\n" + t(
         "إذا تكرر المفتاح فاستخدم الجزء المتكرر مع «XOR with key»", "If the key repeats, use the repeating part with “XOR with key”")
+
+
+def _repeating_xor(b):
+    cand = C.xor_repeating_analyze(b, 40)
+    if not cand:
+        return t("لا توجد بيانات كافية.", "Not enough data.")
+    out = [t("مفاتيح مرشّحة (الأرجح أولاً):", "Candidate keys (most likely first):")]
+    for kl, key, pt in cand:
+        out.append(f"\n[{t('طول المفتاح', 'key length')} {kl}]  key = {key.hex(' ')}")
+        out.append(f"  key text: {C.safe_text(key)}")
+        out.append(f"  {t('النص', 'text')}: {C.safe_text(pt[:200])}")
+    return "\n".join(out)
+
+
+def _custom_b64(s, k):
+    spec = (k or "0-9a-zA-Z+/").strip()
+    alpha = C.expand_alphabet(spec)
+    if len(alpha) != 64:
+        alpha = spec  # already a full 64-char alphabet
+    d = C.from_base64_custom(s, alpha)
+    if d is None:
+        return t("الأبجدية غير صالحة (يجب 64 رمزاً) أو النص لا يطابقها.",
+                 "Invalid alphabet (need 64 symbols) or the text does not match it.")
+    return C.safe_text(d)
 
 
 class DecodePage(Page):
@@ -448,6 +475,7 @@ class ImagePage(Page):
         v4.addWidget(label(t("أحياناً يُخبّأ العلم في لون نادر، أو في إطار واحد من GIF، أو يظهر عند دمج صورتين بـ XOR.",
                              "A flag can hide in a rare colour, in one GIF frame, or appear when two images are XORed together."), "hint"))
         v4.addLayout(row(button(t("🎨 لوحة الألوان", "🎨 Colour palette"), "lite", self.show_palette),
+                         button(t("🔡 شبكة ألوان ← نص", "🔡 Colour grid → text"), "lite", self.grid_decode),
                          button(t("🎞 فصل إطارات GIF", "🎞 Split GIF frames"), "lite", self.gif_frames),
                          button(t("⊕ قارن/ادمج مع صورة أخرى", "⊕ Compare / combine with another image"), "lite", self.compare)))
         self.img_extra = Browser(self.link, 0)
@@ -472,6 +500,25 @@ class ImagePage(Page):
         self.img_extra.setHtml(h + "</p>")
         self.img_extra.show()
         self.img_extra.fit(220)
+
+    def grid_decode(self):
+        if self.rgba is None:
+            return
+        with busy():
+            res = F.color_grid_decode(self.rgba)
+        if not res:
+            self.img_extra.setHtml(f"<p>{t('لم يُعثر على شبكة ألوان واضحة.', 'No clean colour grid found.')}</p>")
+            self.img_extra.show()
+            self.img_extra.fit(120)
+            return
+        rows, cols, data = res
+        txt = C.safe_text(data)
+        h = f"<p>{t('شبكة', 'grid')} <b>{rows}×{cols}</b> — {t('كل خلية R,G,B ← 3 بايت', 'each cell R,G,B → 3 bytes')}:</p>"
+        h += f"<p style='font-family:{MONO};font-size:14px'>{mark_flags(txt)}</p>"
+        h += f"<p style='color:{MUTE}'>hex: {data.hex(' ')}</p>"
+        self.img_extra.setHtml(h)
+        self.img_extra.show()
+        self.img_extra.fit(160)
 
     def gif_frames(self):
         from PyQt5.QtGui import QImageReader
@@ -1519,6 +1566,11 @@ class PcapPage(Page):
         self.dns = Browser(self.link)
         v.addWidget(self.dns)
         wv.addWidget(f)
+        self.vcard, v = card(t("شبكات VLAN / QinQ وقنوات ICMP الخفية", "VLANs / QinQ and ICMP covert channels"))
+        self.vlan = Browser(self.link)
+        v.addWidget(self.vlan)
+        wv.addWidget(self.vcard)
+        self.vcard.hide()
         self.work.hide()
         self.v.addWidget(self.work)
         self.end()
@@ -1561,6 +1613,22 @@ class PcapPage(Page):
         self.dns.setHtml("".join(f"<p dir='ltr' style='font-family:{MONO};font-size:12px'>{mark_flags(x)}</p>" for x in r["dns"][:160])
                          or f"<p>{t('لا استعلامات DNS.', 'No DNS queries.')}</p>")
         self.dns.fit(320)
+        if r.get("vlans"):
+            vl = ", ".join(f"VLAN {v} ({n})" for v, n in r["vlans"].most_common(12))
+            h = f"<p>{t('وسوم VLAN المرصودة', 'VLAN tags seen')}: {vl}</p>"
+            rep = PC.vlan_report(data)
+            if rep:
+                h += f"<p style='color:{MUTE}'>{t('إعادة بناء حمولة ICMP لكل VLAN بترتيب التسلسل (القناة الخفية المعتادة لتحدّيات «النافذة»):', 'ICMP payload per VLAN rebuilt in sequence order (the usual covert channel for “window” challenges):')}</p>"
+                for vid, cnt, joined, first, flags in rep[:8]:
+                    line = f"<b>VLAN {vid}</b> — {cnt} {t('حزمة', 'pkts')}"
+                    if flags:
+                        line += "  " + "".join(note("g", fl) for fl in flags)
+                    h += f"<p dir='ltr' style='font-family:{MONO};font-size:12px'>{line}<br>&nbsp;&nbsp;first-byte: {mark_flags(C.safe_text(first[:80]))}</p>"
+            self.vlan.setHtml(h)
+            self.vlan.fit(360)
+            self.vcard.show()
+        else:
+            self.vcard.hide()
         self.work.show()
 
 

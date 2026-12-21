@@ -5,3 +5,6 @@ build_cfg/
 build_tmp/
 dist/
 *.spec
+build/
+dist/
+*.spec
