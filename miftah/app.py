@@ -210,9 +210,13 @@ def _repeating_xor(b):
     if not cand:
         return t("لا توجد بيانات كافية.", "Not enough data.")
     out = [t("مفاتيح مرشّحة (الأرجح أولاً):", "Candidate keys (most likely first):")]
-    for kl, key, pt in cand:
-        out.append(f"\n[{t('طول المفتاح', 'key length')} {kl}]  key = {key.hex(' ')}")
+    for kl, key, pt, label in cand[:6]:
+        tag = f"  ⟵ {label}" if label else ""
+        out.append(f"\n[{t('طول المفتاح', 'key length')} {kl}]  key = {key.hex(' ')}{tag}")
         out.append(f"  key text: {C.safe_text(key)}")
+        if label:
+            out.append("  " + t(f"الناتج ملف {label} — انسخه إلى «محلّل الملفات» أو احفظه لتراه.",
+                                f"the result is a {label} — take it to the File analyzer or save it to view."))
         out.append(f"  {t('النص', 'text')}: {C.safe_text(pt[:200])}")
     return "\n".join(out)
 

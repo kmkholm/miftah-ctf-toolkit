@@ -193,3 +193,17 @@ def test_vlan_report():
     data = (S / "capture.pcap").read_bytes()
     # capture.pcap has no VLANs; vlan_report should simply return an empty list
     assert P.vlan_report(data) == []
+
+
+def test_xor_file_recovery():
+    # a PNG-shaped blob full of 0x00 (like a real image) XORed with a 24-byte key
+    import struct
+    png = (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" +
+           struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0) + b"\x00\x00\x00\x00" +
+           b"\x00" * 600 + b"IDAT" + b"\x00" * 200)
+    key = bytes(range(10, 34))  # 24-byte key
+    ct = C.xor_bytes(png, key)
+    kl, rk, pt, label = C.xor_repeating_analyze(ct, 40)[0]
+    assert label == "PNG image"
+    assert pt.startswith(b"\x89PNG\r\n\x1a\n")
+    assert C.file_magic(pt) == "PNG image"
